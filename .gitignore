@@ -1,0 +1,21 @@
+# --- SECRETS: never commit these ---------------------------------------
+# These hold real API keys for Daytona, ai&, Doubleword, Oxylabs and Nosana.
+# A public repo with these in it means anyone can spend your credits.
+.env
+*.env
+!env.example.txt
+
+# --- Python ------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# --- Tooling -----------------------------------------------------------
+.claude/
+
+# --- Editors / OS ------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
