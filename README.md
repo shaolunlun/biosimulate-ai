@@ -15,35 +15,43 @@ with different body weights, ages, and drug-metabolism genetics? That data
 is fragmented, privacy-locked, and slow to license — so the modelling takes
 months.
 
-BioSimulate does it in under a minute, against cohorts that are entirely
-**synthetic**, so no privacy barrier exists to begin with.
+BioSimulate does it in **under 40 seconds**, against cohorts that are
+entirely **synthetic**, so no privacy barrier exists to begin with.
 
 ---
 
-## What it does
+## The pipeline
 
 ```
 Oxylabs ──► live published research (Europe PMC, via residential proxy)
                 │
                 ▼
-Kimi K2.6 ──► reviews the statistical plan BEFORE any code runs
- (Doubleword)   │
+Doubleword ──► reviews the statistical plan BEFORE any code runs
+                │
                 ▼
 Nosana GPU ──► invents the synthetic patient cohorts
                 │
                 ▼
-Kimi k2.7-code ──► writes the simulation script
- (ai&)          │
+ai& ──────────► writes the simulation script
+                │
                 ▼
-Daytona ──► one disposable sandbox PER REGION, in parallel
-                │   any crash goes back to Kimi, gets patched,
+Daytona ──────► one disposable sandbox PER REGION, in parallel
+                │   any crash goes back to ai&, gets patched,
                 │   and re-runs in the SAME sandbox
                 ▼
         side-by-side efficacy comparison
 ```
 
-> *"A Kimi that checks Kimi's work, running on someone else's GPU, inside
-> disposable computers we throw away."*
+Every integration is **load-bearing** — delete any one and the pipeline
+loses something it cannot do without.
+
+| Sponsor | Role | Model / method | Function |
+|---|---|---|---|
+| **Oxylabs** | Live literature search via residential proxy | Europe PMC | `scrape_with_oxylabs()` |
+| **Nosana** | GPU generates the synthetic patient records | `gemma4:e2b` on a rented GPU | `run_on_nosana()` |
+| **Doubleword** | Pre-flight critic — reviews the plan before execution | `DeepSeek-V4-Flash` | `review_plan()` |
+| **ai&** | Writes the simulation, and patches it when it breaks | `deepseek-v4-flash` | `ask_brain()` |
+| **Daytona** | Parallel disposable sandboxes + self-healing loop | — | `simulate_region()` |
 
 ---
 
@@ -57,32 +65,12 @@ Daytona ──► one disposable sandbox PER REGION, in parallel
   ------------------------------------------------------
   Predicted efficacy gap between populations: 48.1 points
 
-  2 parallel Daytona sandboxes, 27s end to end.
+  2 parallel Daytona sandboxes, 37s end to end.
 ```
 
 Same drug, same dose — a 48-point difference in predicted efficacy between
 two populations, driven mainly by body weight and the share of fast
 metabolisers.
-
----
-
-## The five sponsors, and what each one does
-
-Every integration is **load-bearing** — delete any one and the pipeline
-loses something it cannot do without.
-
-| Sponsor | Role | Function |
-|---|---|---|
-| **Oxylabs** | Live literature search through a residential proxy | `scrape_with_oxylabs()` |
-| **Nosana** | GPU generates the synthetic patient records | `run_on_nosana()` |
-| **Doubleword** | Serves Kimi K2.6, the pre-flight critic | `review_plan()` |
-| **ai&** | Serves Kimi k2.7-code, the coder | `ask_brain()` |
-| **Daytona** | Parallel disposable sandboxes + self-healing | `simulate_region()` |
-
-**On Kimi:** both models in this pipeline are Kimi models — `k2.7-code`
-writes the simulation, `K2.6` critiques the plan. We reach them through
-ai&'s and Doubleword's inference platforms, which is exactly what those
-platforms provide.
 
 ---
 
@@ -93,16 +81,16 @@ py -m pip install -r requirements.txt
 
 copy env.example.txt .env      # then paste your keys into .env
 
-py -u biosimulate.py           # full live pipeline
-py -u biosimulate.py --cached  # reuse the last generated script (~30s)
-py -u biosimulate.py --fault   # stage the self-healing demo moment
+py -u biosimulate.py           # full live pipeline (~37s)
+py -u biosimulate.py --fault    # stage the self-healing moment (~35s)
+py -u biosimulate.py --cached   # reuse the last generated script
 py -u biosimulate.py --compound codeine --regions "East Asian,West African"
 ```
 
 Regions available: East Asian, Western European, South Asian, West African.
 
-`main.py` still runs the original generic agent (`solve("any task")`) that
-this project was built on top of.
+`main.py` runs the original generic agent (`solve("any task")`) that this
+project was built on top of.
 
 ---
 
@@ -110,23 +98,30 @@ this project was built on top of.
 
 Things that turned out to matter, all learned the hard way during the build:
 
-- **Provider failover.** Kimi is served by both ai& and Doubleword, so a
-  saturated endpoint fails over automatically (`ai& → Doubleword → our own
-  Nosana GPU`). This fired for real during testing when ai& stopped
-  responding mid-run — the run completed anyway.
+- **Model choice was measured, not guessed.** We benchmarked every model
+  each platform offers against this exact task. `deepseek-v4-flash` writes
+  correct code in ~4s; several larger models timed out entirely at 45s.
+  Swapping to it cut code generation from 400s to 4s. Fast and correct
+  beats big and stalled.
 - **`max_retries=0` on every client.** The OpenAI SDK retries twice by
   default, silently turning a 20s timeout into a 60s stall.
-- **Every network call is capped**, and `code_run` gets an explicit timeout
-  — the SDK waits forever by default, so one AI-written infinite loop would
-  otherwise hang the demo with no way out.
+- **Explicit timeout on `code_run`.** The Daytona SDK waits *forever* by
+  default, so a single AI-written infinite loop would hang the demo with no
+  recovery. A timeout turns that into an ordinary error the agent can fix.
+- **Provider failover.** Both ai& and Doubleword serve inference, so a
+  saturated endpoint fails over automatically, with our own Nosana GPU as a
+  last resort. This fired for real during testing. The output always
+  reports *which provider actually answered* — never a label that implies
+  one platform did work another did.
 - **Standard-library-only simulation**, so sandboxes need no `pip install`
   and are ready in about a second.
-- **Sandboxes are always destroyed** in a `finally` block, and any
-  pre-built but unused sandbox is cleaned up too.
+- **Sandboxes are always destroyed** in a `finally` block, and pre-built
+  but unused ones get cleaned up too.
 - **Scientific parameters live in code, not in the model.** We do *not* ask
   a language model to recall pharmacogenomic frequencies — a small model
-  will invent them. The GPU *generates synthetic patients*; the population
-  parameters are explicit, labelled constants.
+  will invent them, and it did during development. The GPU *generates
+  synthetic patients*; the population parameters are explicit, labelled
+  constants.
 
 ---
 
@@ -140,6 +135,6 @@ clinical reference values**, and the pharmacokinetic model is deliberately
 simple. This is a demonstration of a *pipeline*, not a clinical tool, and
 nothing it outputs is medical advice.
 
-The pre-flight critic will say so itself, unprompted — it flags that our
-toy model oversimplifies tamoxifen pharmacology. We left that visible on
+The pre-flight critic says so itself, unprompted — it flags that our toy
+model oversimplifies tamoxifen pharmacology. We left that visible on
 purpose.

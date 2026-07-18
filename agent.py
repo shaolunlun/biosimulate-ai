@@ -16,7 +16,7 @@ v2 improvements over v1:
     - ONE sandbox per task, reused across retry attempts (faster + cheaper)
     - packages installed once, with a timeout so a hung install can't stall you
     - solve() takes a `packages` argument, so callers never touch internals
-    - extract_code() picks the longest code block if Kimi returns several
+    - extract_code() picks the longest code block if the model returns several
     - each attempt is timed (nice stat to say out loud in a live demo)
 """
 
@@ -34,28 +34,25 @@ load_dotenv()
 
 # --- The BRAIN: ai& --------------------------------------------------------
 # ai& speaks the same protocol as OpenAI, so we use the OpenAI library and
-# just point it at ai&'s address. It hosts Kimi's coding specialist model.
+# just point it at ai&'s address.
 if "AIAND_API_KEY" not in os.environ:
     raise SystemExit(
         "Missing AIAND_API_KEY -- open your .env file and add a line like:\n"
         "    AIAND_API_KEY=your-key-here"
     )
 
-# Kimi's models are served by MORE THAN ONE of our sponsors. That's a gift:
-# on hackathon day every team hammers the same endpoints, and a saturated
-# provider should not be able to stop the demo. So we list the providers in
-# preference order and fail over to the next one if a call is slow or errors.
+# Two of our sponsors serve inference, so we list them in preference order
+# and fail over if one is slow. On hackathon day everyone hammers the same
+# endpoints, and a saturated provider must not be able to stop the demo.
 #
-# Same model family either way, so the agent behaves the same whichever
-# answers -- we just note which one did, and say so on screen.
+# Model choice is measured, not guessed. We benchmarked every model each
+# platform offers on this exact task: deepseek-v4-flash answered in ~4s and
+# produced correct code, while several larger models timed out entirely.
+# Fast and correct beats big and stalled.
 PROVIDERS = [
     # (label,        base_url,                      env var,              model)
-    ("ai&",        "https://api.aiand.com/v1",     "AIAND_API_KEY",      "moonshotai/kimi-k2.7-code"),
-    ("Doubleword", "https://api.doubleword.ai/v1", "DOUBLEWORD_API_KEY", "moonshotai/Kimi-K2.6"),
-    # Direct-to-Moonshot is DELIBERATELY LEFT OUT: that account is suspended
-    # for insufficient balance, so including it only burns a timeout on the
-    # way to a provider that works. Put it back if you top the account up:
-    # ("Moonshot", "https://api.moonshot.ai/v1", "KIMI_API_KEY", "kimi-k2.6"),
+    ("ai&",        "https://api.aiand.com/v1",     "AIAND_API_KEY",      "deepseek-ai/deepseek-v4-flash"),
+    ("Doubleword", "https://api.doubleword.ai/v1", "DOUBLEWORD_API_KEY", "deepseek-ai/DeepSeek-V4-Flash"),
 ]
 
 # Which provider actually answered last -- handy to narrate in the demo.
@@ -64,7 +61,7 @@ last_provider = None
 
 def ask_brain(messages, timeout=20):
     """
-    Send a conversation to Kimi and get its reply text back.
+    Send a conversation to the coding model and get its reply text back.
 
     Tries each provider in turn. Raises only if EVERY provider fails.
 
@@ -101,7 +98,7 @@ def ask_brain(messages, timeout=20):
     # This one is rented by us and nobody else, so it stays responsive even
     # when the shared sponsor APIs are saturated -- which is exactly what
     # happens on a hackathon afternoon. The model is much smaller, so treat
-    # its output as "better than nothing", not as good as Kimi.
+    # its output as "better than nothing", not as good as the big models.
     if os.environ.get("NOSANA_ENDPOINT"):
         try:
             print("  [failover] falling back to our own Nosana GPU "
@@ -130,10 +127,11 @@ def explain_with_doubleword(task, code, output):
     voice = OpenAI(
         api_key=os.environ["DOUBLEWORD_API_KEY"],
         base_url="https://api.doubleword.ai/v1",
-        timeout=60,      # never let a hung request eat demo time
+        timeout=30,      # never let a hung request eat demo time
+        max_retries=0,   # hidden retries would triple that wait
     )
     response = voice.chat.completions.create(
-        model="moonshotai/Kimi-K2.6",
+        model="deepseek-ai/DeepSeek-V4-Flash",
         messages=[
             {
                 "role": "system",
@@ -344,7 +342,7 @@ def solve(task, packages=None, max_tries=3):
 
 def extract_code(text):
     """
-    Pull the Python code out of Kimi's reply.
+    Pull the Python code out of the model's reply.
 
     Models sometimes return several ``` blocks (e.g. a usage example plus the
     real script). We grab ALL blocks and keep the longest one -- that's almost

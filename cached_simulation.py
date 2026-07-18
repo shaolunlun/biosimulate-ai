@@ -2,41 +2,44 @@ import json
 COHORT = json.loads(r'''__COHORT_JSON__''')
 
 import random
-
 random.seed(42)
 
-n = int(COHORT["n_patients"])
-mean_age = float(COHORT["mean_age"])
-mean_weight = float(COHORT["mean_weight_kg"])
-fast_fraction = float(COHORT["fast_metabolizer_fraction"])
+n = COHORT["n_patients"]
+mean_age = COHORT["mean_age"]
+mean_weight = COHORT["mean_weight_kg"]
+fm_frac = COHORT["fast_metabolizer_fraction"]
 
-DOSE_MG = 40.0
-THRESHOLD = 0.55
-
-n_reaching = 0
-n_fast = 0
-total_exposure = 0.0
+ages = []
+weights = []
+fast_metab = []
+exposures = []
 
 for _ in range(n):
-    age = random.gauss(mean_age, 8.0)
-    weight = max(35.0, random.gauss(mean_weight, 12.0))
-
-    exposure = DOSE_MG / weight
-    is_fast = random.random() < fast_fraction
+    age = random.gauss(mean_age, 8)
+    weight = random.gauss(mean_weight, 12)
+    if weight < 35:
+        weight = 35
+    is_fast = random.random() < fm_frac
+    exposure = 40.0 / weight
     if is_fast:
-        exposure *= 0.5          # fast metabolisers clear the drug twice as fast
-        n_fast += 1
+        exposure /= 2.0
+    ages.append(age)
+    weights.append(weight)
+    fast_metab.append(is_fast)
+    exposures.append(exposure)
 
-    total_exposure += exposure
-    if exposure >= THRESHOLD:
-        n_reaching += 1
+n_fast = sum(fast_metab)
+responders = sum(1 for e in exposures if e >= 0.55)
+pred_efficacy = responders / n * 100
+fast_pct = n_fast / n * 100
+mean_exp = sum(exposures) / n
 
 result = {
     "region": COHORT["region"],
     "n_patients": n,
-    "predicted_efficacy_pct": round(100.0 * n_reaching / n, 1),
-    "fast_metabolizer_pct": round(100.0 * n_fast / n, 1),
-    "mean_exposure": round(total_exposure / n, 3),
+    "predicted_efficacy_pct": round(pred_efficacy, 1),
+    "fast_metabolizer_pct": round(fast_pct, 1),
+    "mean_exposure": round(mean_exp, 3)
 }
 
 print(json.dumps(result))

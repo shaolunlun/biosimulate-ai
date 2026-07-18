@@ -12,15 +12,13 @@ WHY THAT'S HARD TODAY
 THE PIPELINE (each sponsor does one job that it alone can do)
     1. Oxylabs    EYES    -- live published research for the compound
     2. Nosana     MUSCLE  -- GPU synthesises the fake patient cohorts
-    3. Kimi K2.6  CRITIC  -- reviews the plan BEFORE any code runs
-                             (served by Doubleword)
-    4. Kimi k2.7  CODER   -- writes the simulation script
-                             (served by ai&)
+    3. Doubleword CRITIC  -- reviews the plan BEFORE any code runs
+    4. ai&        CODER   -- writes the simulation script
     5. Daytona    HANDS   -- one sandbox PER REGION, running in parallel;
-                             any crash goes back to Kimi and re-runs in the
+                             any crash goes back to ai& and re-runs in the
                              SAME sandbox until it goes green
 
-    "A Kimi that checks Kimi's work, running on someone else's GPU, inside
+    "One model checks another model's work, on someone else's GPU, inside
      disposable computers we throw away."
 
 SAY THIS OUT LOUD IN THE DEMO
@@ -49,7 +47,7 @@ from openai import OpenAI
 # Reuse the sponsor plumbing already built and verified in agent.py.
 import agent
 from agent import (
-    ask_brain,            # ai&      -> kimi-k2.7-code (writes the code)
+    ask_brain,            # ai&      -> writes the code
     prepare_sandbox,      # Daytona  -> a throwaway cloud computer
     run_code,             # Daytona  -> run code inside it
     destroy_sandbox,      # Daytona  -> bin it afterwards
@@ -69,6 +67,11 @@ CRITIC_TIMEOUT = 15     # fail over quickly rather than spending the whole
 SCRAPE_TIMEOUT = 15     # Oxylabs
 GPU_TIMEOUT = 20        # Nosana sample generation
 MAX_TRIES = 2           # one crash + one live patch = the demo beat
+
+# The reviewer model on Doubleword. Chosen by benchmarking every model the
+# platform offers on this exact review: this one answered in ~4s with a
+# substantive critique, while several larger models timed out.
+CRITIC_MODEL = "deepseek-ai/DeepSeek-V4-Flash"
 
 # Printing from several threads at once turns into confetti without a lock.
 _print_lock = threading.Lock()
@@ -226,21 +229,22 @@ def build_cohort(region, compound, n_patients, samples):
 
 
 # =========================================================================
-# STEP 3 -- THE CRITIC: Kimi K2.6 (via Doubleword) reviews before we run
+# STEP 3 -- THE CRITIC: Doubleword reviews the plan before we run
 # =========================================================================
 def review_plan(compound, cohorts, research_context):
     """
-    A SECOND Kimi model reads the plan before a single line of code runs
+    A SECOND model, on a different platform, reads the plan before a
+    single line of code runs
     and flags anything statistically unsound -- underpowered cohorts,
     implausible parameters, unsupported conclusions.
 
-    On stage this is the "a Kimi that checks Kimi's work" beat. During
+    On stage this is the "the AI checks its own homework" beat. During
     development this genuinely caught a bad cohort before it ever ran.
     """
     if "DOUBLEWORD_API_KEY" not in os.environ:
         return None
 
-    say("[Kimi K2.6 / Doubleword] pre-flight review of the statistical plan...")
+    say("[Doubleword] pre-flight review of the statistical plan...")
 
     # Don't ship the sample records into the review -- the plan is what's
     # under review, and it keeps the prompt small and fast.
@@ -278,8 +282,8 @@ def review_plan(compound, cohorts, research_context):
     # Doubleword is this step's designated sponsor, so try it first and give
     # it the whole critic budget. If it's saturated, fall back to the shared
     # failover chain rather than losing the review entirely -- every provider
-    # in that chain serves a Kimi model, so "a Kimi checks Kimi's work"
-    # stays true either way.
+    # in that chain is a real sponsor endpoint, and we report which one
+    # actually answered.
     try:
         critic = OpenAI(
             api_key=os.environ["DOUBLEWORD_API_KEY"],
@@ -288,20 +292,20 @@ def review_plan(compound, cohorts, research_context):
             max_retries=0,        # hidden retries would triple that wait
         )
         response = critic.chat.completions.create(
-            model="moonshotai/Kimi-K2.6", messages=messages
+            model=CRITIC_MODEL, messages=messages
         )
-        return response.choices[0].message.content, "Kimi K2.6 via Doubleword"
+        return response.choices[0].message.content, "Doubleword"
     except Exception:
         say("  [failover] Doubleword busy -- routing the review elsewhere...")
         text = ask_brain(messages, timeout=BRAIN_TIMEOUT)
         # Report who ACTUALLY answered. The fallback may be our small Nosana
-        # model rather than Kimi, and claiming otherwise on stage would be a
+        # model rather than the sponsor platform; claiming otherwise would be a
         # lie a judge could catch.
         return text, (agent.last_provider or "fallback provider")
 
 
 # =========================================================================
-# STEP 4 -- THE CODER: Kimi k2.7-code (via ai&) writes the simulation
+# STEP 4 -- THE CODER: ai& writes the simulation script
 # =========================================================================
 # A tight spec keeps the generated code deterministic -- which matters when
 # you have to reproduce the run live, and when you record a fallback video.
@@ -344,7 +348,7 @@ Reply with ONLY the code. No explanation, no commentary.
 
 # Demo insurance. On hackathon day every team hammers the same sponsor
 # APIs, and a slow inference call at 4:00 PM should not be able to kill
-# your demo. The last script Kimi wrote is cached here; if the live call
+# your demo. The last generated script is cached here; if the live call
 # is slow or fails, we fall back to it and SAY SO on screen rather than
 # pretending the call happened.
 _CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -353,7 +357,7 @@ _CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 def write_simulation_code(dose_mg=40, threshold=0.55, use_cache_first=False):
     """
-    Ask Kimi's coding model for the simulation script, once.
+    Ask the coding model for the simulation script, once.
 
     Returns (messages, code). The code still contains the cohort
     placeholder -- each region substitutes its own data into it.
@@ -377,19 +381,19 @@ def write_simulation_code(dose_mg=40, threshold=0.55, use_cache_first=False):
                 "(--cached: no live code generation this run).")
             return messages, cached
 
-    say("[Kimi k2.7-code / ai&] writing the simulation script...")
+    say("[ai&] writing the simulation script...")
     started = time.time()
     try:
         code = extract_code(ask_brain(messages, timeout=BRAIN_TIMEOUT))
-        say(f"[Kimi k2.7-code / ai&] script written ({time.time() - started:.1f}s, "
+        say(f"[ai&] script written ({time.time() - started:.1f}s, "
             f"{len(code.splitlines())} lines).")
         save_cached_code(code)
         return messages, code
     except Exception as e:
-        say(f"[Kimi k2.7-code / ai&] live call failed ({type(e).__name__}).")
+        say(f"[ai&] live call failed ({type(e).__name__}).")
         cached = load_cached_code()
         if cached:
-            say("[cache] falling back to the last script Kimi wrote.")
+            say("[cache] falling back to the last generated script.")
             return messages, cached
         raise
 
@@ -472,7 +476,7 @@ def simulate_region(cohort, base_code, base_messages, sandbox_future,
     """
     Run ONE region's simulation in its OWN disposable Daytona sandbox.
 
-    If the script crashes, the error goes straight back to Kimi, Kimi
+    If the script crashes, the error goes straight back to the model, it
     patches it, and we re-run in the SAME sandbox. That loop is the most
     demoable thing in this project: a failure fixing itself, live.
     """
@@ -500,7 +504,7 @@ def simulate_region(cohort, base_code, base_messages, sandbox_future,
             if attempt == max_tries:
                 break
 
-            say(f"[Kimi k2.7-code / ai&] {region}: reading the error, patching...")
+            say(f"[ai&] {region}: reading the error, patching...")
             if reply is not None:
                 messages.append({"role": "assistant", "content": reply})
             messages.append({
@@ -526,7 +530,7 @@ def simulate_region(cohort, base_code, base_messages, sandbox_future,
             # on the placeholder instead of on the real bug. inject_cohort is
             # idempotent, so this is safe either way.
             code = inject_cohort(extract_code(reply), cohort)
-            say(f"[Kimi k2.7-code / ai&] {region}: patch written, re-running in the "
+            say(f"[ai&] {region}: patch written, re-running in the "
                 "SAME sandbox...")
 
         say(f"[Daytona] {region}: gave up after {max_tries} attempts.")
@@ -597,7 +601,7 @@ def run_pipeline(compound, regions, inject_fault=False, n_patients=2000,
 
     # Stage the self-heal moment on demand: corrupt one upstream field, the
     # way a real data feed occasionally does. The first run crashes on it,
-    # and Kimi repairs the script live.
+    # and the model repairs the script live.
     if inject_fault:
         cohorts[0]["mean_weight_kg"] = "N/A"
         print(f"\n  [demo] Injected a malformed upstream field into "
@@ -698,7 +702,7 @@ if __name__ == "__main__":
                         help="synthetic patients per cohort")
     parser.add_argument("--cached", action="store_true",
                         help="skip live code generation, reuse the last "
-                             "script Kimi wrote (fast, for rehearsals)")
+                             "generated script (fast, for rehearsals)")
     parser.add_argument("--timeout", type=int, default=BRAIN_TIMEOUT,
                         help="seconds to wait on each inference provider "
                              "before failing over (default: 20)")
