@@ -112,8 +112,35 @@ POPULATION_PARAMS = {
     "Western European": {"mean_age": 57, "mean_weight_kg": 78, "fast_metabolizer_fraction": 0.29},
     "South Asian":      {"mean_age": 52, "mean_weight_kg": 68, "fast_metabolizer_fraction": 0.21},
     "West African":     {"mean_age": 51, "mean_weight_kg": 74, "fast_metabolizer_fraction": 0.17},
+    "Japanese":         {"mean_age": 59, "mean_weight_kg": 60, "fast_metabolizer_fraction": 0.11},
+    "Han Chinese":      {"mean_age": 55, "mean_weight_kg": 64, "fast_metabolizer_fraction": 0.14},
+    "Southeast Asian":  {"mean_age": 51, "mean_weight_kg": 61, "fast_metabolizer_fraction": 0.15},
+    "Nordic":           {"mean_age": 58, "mean_weight_kg": 81, "fast_metabolizer_fraction": 0.31},
+    "Mediterranean":    {"mean_age": 56, "mean_weight_kg": 75, "fast_metabolizer_fraction": 0.26},
+    "Latin American":   {"mean_age": 50, "mean_weight_kg": 72, "fast_metabolizer_fraction": 0.22},
+    "Middle Eastern":   {"mean_age": 53, "mean_weight_kg": 76, "fast_metabolizer_fraction": 0.24},
+    "African American": {"mean_age": 54, "mean_weight_kg": 79, "fast_metabolizer_fraction": 0.19},
 }
 _GENERIC = {"mean_age": 55, "mean_weight_kg": 70, "fast_metabolizer_fraction": 0.20}
+
+
+def resolve_region(region):
+    """
+    Look up a region's parameters, ignoring capitalisation.
+
+    If we don't have figures for it we still run -- but we say so loudly.
+    Silently substituting generic numbers would make two different regions
+    produce identical results, and a comparison of two identical cohorts
+    looks like a working demo while being completely meaningless.
+    """
+    for known, params in POPULATION_PARAMS.items():
+        if known.lower() == region.strip().lower():
+            return known, dict(params), True
+
+    say(f"[warn] No parameters on file for '{region}'. Using generic adult "
+        f"values -- this cohort will NOT be meaningfully different from any "
+        f"other unknown region. Known regions: {', '.join(POPULATION_PARAMS)}")
+    return region, dict(_GENERIC), False
 
 
 # =========================================================================
@@ -219,8 +246,9 @@ def generate_synthetic_samples(region, compound, n_samples=3):
 
 def build_cohort(region, compound, n_patients, samples):
     """Assemble the cohort spec that the simulation will be run against."""
-    params = dict(POPULATION_PARAMS.get(region, _GENERIC))
-    params["region"] = region
+    canonical, params, known = resolve_region(region)
+    params["region"] = canonical
+    params["parameters_on_file"] = known
     params["compound"] = compound
     params["n_patients"] = n_patients
     params["synthetic"] = True              # the label travels with the data
@@ -706,7 +734,20 @@ if __name__ == "__main__":
     parser.add_argument("--timeout", type=int, default=BRAIN_TIMEOUT,
                         help="seconds to wait on each inference provider "
                              "before failing over (default: 20)")
+    parser.add_argument("--list-regions", action="store_true",
+                        help="show every region with parameters on file")
     args = parser.parse_args()
+
+    if args.list_regions:
+        print("Regions with population parameters on file:\n")
+        for name, p in POPULATION_PARAMS.items():
+            print(f"  {name:<18} age {p['mean_age']}, "
+                  f"{p['mean_weight_kg']}kg, "
+                  f"{p['fast_metabolizer_fraction']:.0%} fast metabolisers")
+        print("\nAny two of these can be compared, e.g.:")
+        print('  py -u biosimulate.py --compound codeine '
+              '--regions "Japanese,Nordic"')
+        raise SystemExit(0)
 
     # Let the operator loosen the clock if the APIs are healthy on the day.
     BRAIN_TIMEOUT = args.timeout
