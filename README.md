@@ -5,6 +5,8 @@ synthetic patient cohorts only. No real patient data, ever.**
 
 Built for Daytona HackSprint (NUS Singapore).
 
+**Team:** Built by a team of two at Daytona HackSprint 2026. We came up with the idea together and debugged the pipeline together, using Claude as a coding assistant.
+
 ---
 
 ## The problem
@@ -87,7 +89,9 @@ py -u biosimulate.py --cached   # reuse the last generated script
 py -u biosimulate.py --compound codeine --regions "East Asian,West African"
 ```
 
-Regions available: East Asian, Western European, South Asian, West African.
+Regions available (12): East Asian, Western European, South Asian, West African,
+Japanese, Han Chinese, Southeast Asian, Nordic, Mediterranean, Latin American,
+Middle Eastern, African American.
 
 `main.py` runs the original generic agent (`solve("any task")`) that this
 project was built on top of.
